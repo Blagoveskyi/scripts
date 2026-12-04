@@ -1,38 +1,34 @@
--- Arseny V2 | Украсть яйцо (Collect Rare Pets) - Mobile Delta Executor
--- Features: Bypass SpeedHack (outruns 900T/9Qa requirements), Instant Steal (0s HoldDuration), Auto Steal Aura,
--- Save Base + Instant TP to Base + Auto Return on Steal, Noclip, Anti-Ragdoll, Auto 2X/Rewards, Auto Collect Cash, Rare Egg ESP, Unhook
+-- Arseny V2.1 (BAC-8516 Safe) | Украсть яйцо (Collect Rare Pets) - Mobile Delta Executor
+-- Anti-Kick: No RemoteEvent honeypot spam, Client Kick Hook, Safe Velocity SpeedHack, Smooth Glide to Base (no instant TP kick), Safe Proximity Trigger
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local CoreGui = game:GetService("CoreGui")
 local UserInputService = game:GetService("UserInputService")
 local VirtualUser = game:GetService("VirtualUser")
 
 local LocalPlayer = Players.LocalPlayer
-local Camera = Workspace.CurrentCamera
 
 local Config = {
     -- STEAL
     InstantSteal = true,
     AutoStealAura = false,
-    StealRadius = 24,
-    AutoReturnBase = false,
-    NoSlowdown = true,
+    StealRadius = 18,
+    AutoGlideBase = false,
 
-    -- SPEED & MOVE
+    -- SPEED & MOVE (Безопасные лимиты под античит BAC)
     SpeedHack = true,
-    SpeedValue = 110, -- Обгоняет требования 900T / 9Qa через CFrame-сдвиг
+    SpeedValue = 48, -- Безопасный диапазон 36-68 без кика за телепорт
+    GlideSpeed = 72, -- Скорость плавного полёта на базу
     Noclip = false,
     InfJump = true,
     AntiRagdoll = true,
 
-    -- FARM & 2X
-    Auto2X = true,
+    -- FARM & 2X (Только безопасные клики по GUI, без спама RemoteEvent)
     AutoCollectCash = true,
-    AutoBuySpeed = false,
+    AutoClaimGUI = false,
 
     -- VISUALS
     EggESP = true,
@@ -43,8 +39,9 @@ local Connections = {}
 local EspCache = {}
 local SavedBaseCFrame = nil
 local IsUnloaded = false
+local IsGliding = false
 
--- 1. Очистка предыдущих копий Arseny V2
+-- 1. Очистка предыдущих копий
 local GUI_NAME = "Arseny_V2"
 local guiParent = (gethui and gethui()) or CoreGui
 for _, child in ipairs(guiParent:GetChildren()) do
@@ -53,7 +50,21 @@ for _, child in ipairs(guiParent:GetChildren()) do
     end
 end
 
--- 2. Автопоиск базы игрока по нику/DisplayName при запуске
+-- 2. Блокировка клиентского вызова :Kick()
+if hookmetamethod and newcclosure and checkcaller and getnamecallmethod then
+    pcall(function()
+        local oldNamecall
+        oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            local method = getnamecallmethod()
+            if not IsUnloaded and self == LocalPlayer and (method == "Kick" or method == "kick") and not checkcaller() then
+                return nil
+            end
+            return oldNamecall(self, ...)
+        end))
+    end)
+end
+
+-- 3. Автопоиск базы игрока
 local function autoDetectBase()
     local myName = string.lower(LocalPlayer.Name)
     local myDisplay = string.lower(LocalPlayer.DisplayName)
@@ -73,7 +84,7 @@ local function autoDetectBase()
 end
 pcall(autoDetectBase)
 
--- 3. Главное меню Arseny V2 (Touch-Safe)
+-- 4. Главное меню Arseny V2.1
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = GUI_NAME
 ScreenGui.ResetOnSpawn = false
@@ -121,7 +132,6 @@ local function makeMobileDraggable(dragHandle, targetFrame)
     table.insert(Connections, c3)
 end
 
--- Плавающая круглая кнопка сворачивания (V2)
 local MiniIcon = Instance.new("TextButton")
 MiniIcon.Name = "MiniIcon"
 MiniIcon.Size = UDim2.new(0, 46, 0, 46)
@@ -146,13 +156,50 @@ MiniStroke.Parent = MiniIcon
 
 makeMobileDraggable(MiniIcon, MiniIcon)
 
--- Плавающая быстрая кнопка TP НА БАЗУ
+-- Плавный безопасный полёт (Glide) к базе вместо телепорта
+local function glideToBase()
+    if IsGliding then return end
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    if not SavedBaseCFrame then
+        autoDetectBase()
+    end
+    if not SavedBaseCFrame then return end
+
+    IsGliding = true
+    task.spawn(function()
+        local targetPos = SavedBaseCFrame.Position
+        local startTime = tick()
+        while not IsUnloaded and IsGliding and root and root.Parent and (tick() - startTime) < 8 do
+            local diff = targetPos - root.Position
+            local dist = diff.Magnitude
+            if dist <= 4 then
+                break
+            end
+            for _, p in ipairs(char:GetDescendants()) do
+                if p:IsA("BasePart") then
+                    p.CanCollide = false
+                end
+            end
+            local dir = diff.Unit
+            root.AssemblyLinearVelocity = dir * Config.GlideSpeed
+            RunService.Heartbeat:Wait()
+        end
+        if root and root.Parent then
+            root.AssemblyLinearVelocity = Vector3.zero
+        end
+        IsGliding = false
+    end)
+end
+
 local QuickTPBtn = Instance.new("TextButton")
 QuickTPBtn.Name = "QuickTPBtn"
-QuickTPBtn.Size = UDim2.new(0, 105, 0, 34)
-QuickTPBtn.Position = UDim2.new(0.82, 0, 0.25, 0)
+QuickTPBtn.Size = UDim2.new(0, 112, 0, 34)
+QuickTPBtn.Position = UDim2.new(0.80, 0, 0.25, 0)
 QuickTPBtn.BackgroundColor3 = Color3.fromRGB(235, 25, 65)
-QuickTPBtn.Text = "TP НА БАЗУ"
+QuickTPBtn.Text = "НА БАЗУ (SAFE)"
 QuickTPBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 QuickTPBtn.Font = Enum.Font.GothamBlack
 QuickTPBtn.TextSize = 11
@@ -167,24 +214,8 @@ qStroke.Thickness = 1.2
 qStroke.Parent = QuickTPBtn
 makeMobileDraggable(QuickTPBtn, QuickTPBtn)
 
-local function teleportToBase()
-    local char = LocalPlayer.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not root then return end
+QuickTPBtn.MouseButton1Click:Connect(glideToBase)
 
-    if not SavedBaseCFrame then
-        autoDetectBase()
-    end
-
-    if SavedBaseCFrame then
-        root.AssemblyLinearVelocity = Vector3.zero
-        root.CFrame = SavedBaseCFrame
-    end
-end
-
-QuickTPBtn.MouseButton1Click:Connect(teleportToBase)
-
--- Основное окно меню
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
 MainFrame.Size = UDim2.new(0, 410, 0, 245)
@@ -220,13 +251,13 @@ Header.Parent = MainFrame
 makeMobileDraggable(Header, MainFrame)
 
 local BrandLabel = Instance.new("TextLabel")
-BrandLabel.Size = UDim2.new(0, 230, 1, 0)
+BrandLabel.Size = UDim2.new(0, 250, 1, 0)
 BrandLabel.Position = UDim2.new(0, 12, 0, 0)
 BrandLabel.BackgroundTransparency = 1
-BrandLabel.Text = "Arseny V2"
+BrandLabel.Text = "Arseny V2.1 (BAC Safe)"
 BrandLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 BrandLabel.Font = Enum.Font.GothamBlack
-BrandLabel.TextSize = 15
+BrandLabel.TextSize = 14
 BrandLabel.TextXAlignment = Enum.TextXAlignment.Left
 BrandLabel.Active = false
 BrandLabel.Parent = Header
@@ -395,12 +426,11 @@ local function addActionButton(parent, col, row, text, callback)
     return btn
 end
 
--- Вкладка 1: STEAL (Кража яиц)
+-- Вкладка 1: STEAL
 local StealPage = createTab("STEAL", 1)
-addCheckbox(StealPage, 1, 1, "Instant Steal (0s)", Config.InstantSteal, function(v) Config.InstantSteal = v end)
+addCheckbox(StealPage, 1, 1, "Fast Prompt Steal", Config.InstantSteal, function(v) Config.InstantSteal = v end)
 addCheckbox(StealPage, 1, 2, "Auto Steal Aura", Config.AutoStealAura, function(v) Config.AutoStealAura = v end)
-addCheckbox(StealPage, 1, 3, "Auto TP on Steal", Config.AutoReturnBase, function(v) Config.AutoReturnBase = v end)
-addCheckbox(StealPage, 1, 4, "No Carry Slow", Config.NoSlowdown, function(v) Config.NoSlowdown = v end)
+addCheckbox(StealPage, 1, 3, "Auto Glide Base", Config.AutoGlideBase, function(v) Config.AutoGlideBase = v end)
 
 addActionButton(StealPage, 2, 1, "Save My Base", function(btn)
     local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -413,12 +443,12 @@ addActionButton(StealPage, 2, 1, "Save My Base", function(btn)
     end
 end)
 
-addActionButton(StealPage, 2, 2, "TP To Base Now", function()
-    teleportToBase()
+addActionButton(StealPage, 2, 2, "Glide To Base", function()
+    glideToBase()
 end)
 
 addActionButton(StealPage, 2, 3, "Aura Dist: " .. Config.StealRadius, function(btn)
-    local r = {16, 24, 35, 50}
+    local r = {14, 18, 24, 32}
     local nextIdx = 1
     for i, val in ipairs(r) do
         if val == Config.StealRadius then
@@ -430,15 +460,15 @@ addActionButton(StealPage, 2, 3, "Aura Dist: " .. Config.StealRadius, function(b
     btn.Text = "Aura Dist: " .. Config.StealRadius
 end)
 
--- Вкладка 2: SPEED (Спидхак против 900T / 9Qa требований)
+-- Вкладка 2: SPEED
 local MovePage = createTab("SPEED", 2)
-addCheckbox(MovePage, 1, 1, "Bypass SpeedHack", Config.SpeedHack, function(v) Config.SpeedHack = v end)
+addCheckbox(MovePage, 1, 1, "Safe Velocity Speed", Config.SpeedHack, function(v) Config.SpeedHack = v end)
 addCheckbox(MovePage, 1, 2, "Noclip (Стены)", Config.Noclip, function(v) Config.Noclip = v end)
 addCheckbox(MovePage, 1, 3, "Infinite Jump", Config.InfJump, function(v) Config.InfJump = v end)
 addCheckbox(MovePage, 1, 4, "Anti-Ragdoll", Config.AntiRagdoll, function(v) Config.AntiRagdoll = v end)
 
 addActionButton(MovePage, 2, 1, "Speed: " .. Config.SpeedValue, function(btn)
-    local speeds = {55, 90, 110, 160, 240, 350}
+    local speeds = {34, 42, 48, 58, 68}
     local nextIdx = 1
     for i, s in ipairs(speeds) do
         if s == Config.SpeedValue then
@@ -450,20 +480,31 @@ addActionButton(MovePage, 2, 1, "Speed: " .. Config.SpeedValue, function(btn)
     btn.Text = "Speed: " .. Config.SpeedValue
 end)
 
--- Вкладка 3: FARM & 2X
-local FarmPage = createTab("FARM & 2X", 3)
-addCheckbox(FarmPage, 1, 1, "Auto 2X / Boosts", Config.Auto2X, function(v) Config.Auto2X = v end)
-addCheckbox(FarmPage, 1, 2, "Auto Collect Cash", Config.AutoCollectCash, function(v) Config.AutoCollectCash = v end)
-addCheckbox(FarmPage, 1, 3, "Auto Buy Speed", Config.AutoBuySpeed, function(v) Config.AutoBuySpeed = v end)
+addActionButton(MovePage, 2, 2, "Glide: " .. Config.GlideSpeed, function(btn)
+    local g = {55, 72, 90, 110}
+    local nextIdx = 1
+    for i, s in ipairs(g) do
+        if s == Config.GlideSpeed then
+            nextIdx = (i % #g) + 1
+            break
+        end
+    end
+    Config.GlideSpeed = g[nextIdx]
+    btn.Text = "Glide: " .. Config.GlideSpeed
+end)
 
-addActionButton(FarmPage, 2, 1, "Claim All 2X Now", function(btn)
-    btn.Text = "Claiming..."
+-- Вкладка 3: FARM & 2X (Без опасного спама RemoteEvent)
+local FarmPage = createTab("FARM & 2X", 3)
+addCheckbox(FarmPage, 1, 1, "Auto Collect Cash", Config.AutoCollectCash, function(v) Config.AutoCollectCash = v end)
+addCheckbox(FarmPage, 1, 2, "Auto Claim 2X GUI", Config.AutoClaimGUI, function(v) Config.AutoClaimGUI = v end)
+
+addActionButton(FarmPage, 2, 1, "Click 2X / Free GUI", function(btn)
+    btn.Text = "Clicking..."
     for _, gui in ipairs(LocalPlayer.PlayerGui:GetDescendants()) do
-        if gui:IsA("TextButton") or gui:IsA("ImageButton") then
+        if (gui:IsA("TextButton") or gui:IsA("ImageButton")) and gui.Visible then
             local low = string.lower(gui.Name)
             local txt = gui:IsA("TextButton") and string.lower(gui.Text) or ""
-            if string.find(low, "2x") or string.find(low, "claim") or string.find(low, "boost")
-                or string.find(txt, "2x") or string.find(txt, "claim") or string.find(txt, "free") then
+            if string.find(low, "2x") or string.find(low, "claim") or string.find(txt, "2x") or string.find(txt, "claim") then
                 pcall(function()
                     if firesignal then
                         firesignal(gui.MouseButton1Click)
@@ -473,16 +514,8 @@ addActionButton(FarmPage, 2, 1, "Claim All 2X Now", function(btn)
             end
         end
     end
-    for _, rem in ipairs(ReplicatedStorage:GetDescendants()) do
-        if rem:IsA("RemoteEvent") then
-            local low = string.lower(rem.Name)
-            if string.find(low, "2x") or string.find(low, "boost") or string.find(low, "reward") or string.find(low, "claim") then
-                pcall(function() rem:FireServer() end)
-            end
-        end
-    end
     task.delay(0.8, function()
-        if btn then btn.Text = "Claim All 2X Now" end
+        if btn then btn.Text = "Click 2X / Free GUI" end
     end)
 end)
 
@@ -495,7 +528,7 @@ local UnhookBtn = Instance.new("TextButton")
 UnhookBtn.Size = UDim2.new(0.98, 0, 0, 30)
 UnhookBtn.Position = UDim2.new(0, 0, 0, 95)
 UnhookBtn.BackgroundColor3 = Color3.fromRGB(210, 25, 55)
-UnhookBtn.Text = "UNHOOK (Выгрузить Arseny V2)"
+UnhookBtn.Text = "UNHOOK (Выгрузить Arseny V2.1)"
 UnhookBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 UnhookBtn.Font = Enum.Font.GothamBlack
 UnhookBtn.TextSize = 12
@@ -506,12 +539,14 @@ uc.Parent = UnhookBtn
 
 selectTab("STEAL")
 
--- 4. Мгновенная кража (0 сек) и автовозврат на базу
-Connections.PromptShown = ProximityPromptService.PromptShown:Connect(function(prompt)
-    if IsUnloaded then return end
-    if Config.InstantSteal then
-        pcall(function()
-            prompt.HoldDuration = 0
+-- 5. Безопасная активация промпта без изменения HoldDuration (чтобы не триггерить BAC)
+Connections.PromptBegan = ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt, plr)
+    if IsUnloaded or plr ~= LocalPlayer then return end
+    if Config.InstantSteal and fireproximityprompt then
+        task.defer(function()
+            pcall(function()
+                fireproximityprompt(prompt)
+            end)
         end)
     end
 end)
@@ -520,14 +555,14 @@ Connections.PromptTriggered = ProximityPromptService.PromptTriggered:Connect(fun
     if IsUnloaded or plr ~= LocalPlayer then return end
     local act = string.lower((prompt.ActionText or "") .. " " .. (prompt.ObjectText or "") .. " " .. prompt.Name)
     if string.find(act, "steal") or string.find(act, "egg") or string.find(act, "grab") or string.find(act, "take") or string.find(act, "украсть") then
-        if Config.AutoReturnBase then
-            task.wait(0.12)
-            teleportToBase()
+        if Config.AutoGlideBase then
+            task.wait(0.15)
+            glideToBase()
         end
     end
 end)
 
--- 5. Infinite Jump
+-- 6. Infinite Jump
 Connections.JumpReq = UserInputService.JumpRequest:Connect(function()
     if IsUnloaded or not Config.InfJump then return end
     local char = LocalPlayer.Character
@@ -537,7 +572,7 @@ Connections.JumpReq = UserInputService.JumpRequest:Connect(function()
     end
 end)
 
--- 6. Anti-AFK
+-- 7. Anti-AFK
 Connections.AntiAfk = LocalPlayer.Idled:Connect(function()
     if IsUnloaded then return end
     pcall(function()
@@ -546,32 +581,25 @@ Connections.AntiAfk = LocalPlayer.Idled:Connect(function()
     end)
 end)
 
--- 7. Фоновый цикл: Auto Steal Aura, Auto Collect Cash, Auto 2X
+-- 8. Фоновый цикл (Auto Steal Aura, Auto Collect Cash, Safe GUI Claim)
 task.spawn(function()
     while not IsUnloaded do
-        task.wait(0.25)
+        task.wait(0.45)
         if IsUnloaded then break end
 
         local char = LocalPlayer.Character
         local root = char and char:FindFirstChild("HumanoidRootPart")
 
-        if root and (Config.InstantSteal or Config.AutoStealAura) then
+        if root and Config.AutoStealAura and fireproximityprompt then
             for _, obj in ipairs(Workspace:GetDescendants()) do
                 if obj:IsA("ProximityPrompt") and obj.Enabled then
-                    if Config.InstantSteal and obj.HoldDuration > 0 then
-                        pcall(function() obj.HoldDuration = 0 end)
-                    end
-                    if Config.AutoStealAura then
-                        local pPart = obj.Parent and (obj.Parent:IsA("BasePart") and obj.Parent or obj.Parent:FindFirstChildWhichIsA("BasePart"))
-                        if pPart and (pPart.Position - root.Position).Magnitude <= Config.StealRadius then
-                            local textAll = string.lower((obj.ActionText or "") .. " " .. (obj.ObjectText or "") .. " " .. obj.Name)
-                            if string.find(textAll, "steal") or string.find(textAll, "egg") or string.find(textAll, "take") or string.find(textAll, "grab") or string.find(textAll, "украсть") then
-                                pcall(function()
-                                    if fireproximityprompt then
-                                        fireproximityprompt(obj)
-                                    end
-                                end)
-                            end
+                    local pPart = obj.Parent and (obj.Parent:IsA("BasePart") and obj.Parent or obj.Parent:FindFirstChildWhichIsA("BasePart"))
+                    if pPart and (pPart.Position - root.Position).Magnitude <= Config.StealRadius then
+                        local textAll = string.lower((obj.ActionText or "") .. " " .. (obj.ObjectText or "") .. " " .. obj.Name)
+                        if string.find(textAll, "steal") or string.find(textAll, "egg") or string.find(textAll, "take") or string.find(textAll, "grab") or string.find(textAll, "украсть") then
+                            pcall(function()
+                                fireproximityprompt(obj)
+                            end)
                         end
                     end
                 end
@@ -583,7 +611,7 @@ task.spawn(function()
                 if obj:IsA("TouchTransmitter") and obj.Parent and obj.Parent:IsA("BasePart") then
                     local p = obj.Parent
                     local low = string.lower(p.Name .. " " .. (p.Parent and p.Parent.Name or ""))
-                    if string.find(low, "collect") or string.find(low, "cash") or string.find(low, "money") or string.find(low, "coin") or string.find(low, "pad") then
+                    if string.find(low, "collect") or string.find(low, "cash") or string.find(low, "money") or string.find(low, "coin") then
                         pcall(function()
                             firetouchinterest(root, p, 0)
                             firetouchinterest(root, p, 1)
@@ -593,15 +621,15 @@ task.spawn(function()
             end
         end
 
-        if Config.Auto2X or Config.AutoBuySpeed then
-            for _, rem in ipairs(ReplicatedStorage:GetDescendants()) do
-                if rem:IsA("RemoteEvent") then
-                    local low = string.lower(rem.Name)
-                    if Config.Auto2X and (string.find(low, "2x") or string.find(low, "double") or string.find(low, "boost")) then
-                        pcall(function() rem:FireServer() end)
-                    end
-                    if Config.AutoBuySpeed and (string.find(low, "speed") or string.find(low, "upgrade")) then
-                        pcall(function() rem:FireServer("Speed") end)
+        if Config.AutoClaimGUI and firesignal then
+            for _, gui in ipairs(LocalPlayer.PlayerGui:GetDescendants()) do
+                if (gui:IsA("TextButton") or gui:IsA("ImageButton")) and gui.Visible then
+                    local low = string.lower(gui.Name)
+                    local txt = gui:IsA("TextButton") and string.lower(gui.Text) or ""
+                    if string.find(low, "2x") or string.find(txt, "claim") then
+                        pcall(function()
+                            firesignal(gui.MouseButton1Click)
+                        end)
                     end
                 end
             end
@@ -609,7 +637,7 @@ task.spawn(function()
     end
 end)
 
--- 8. ESP на редкие яйца и игроков
+-- 9. ESP на редкие яйца и игроков
 local function clearAllESP()
     for _, entry in pairs(EspCache) do
         if entry.hl then entry.hl:Destroy() end
@@ -620,7 +648,7 @@ end
 
 task.spawn(function()
     while not IsUnloaded do
-        task.wait(0.6)
+        task.wait(0.8)
         if IsUnloaded then break end
 
         for inst, entry in pairs(EspCache) do
@@ -646,7 +674,7 @@ task.spawn(function()
                                 hl.OutlineColor = Color3.fromRGB(255, 255, 255)
                                 hl.FillTransparency = 0.45
                                 hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-                                hl.Parent = CoreGui
+                                hl.Parent = guiParent
 
                                 local bb = Instance.new("BillboardGui")
                                 bb.Name = "AP_EggTag"
@@ -654,7 +682,7 @@ task.spawn(function()
                                 bb.StudsOffset = Vector3.new(0, 3, 0)
                                 bb.AlwaysOnTop = true
                                 bb.Adornee = targetPart
-                                bb.Parent = CoreGui
+                                bb.Parent = guiParent
 
                                 local lbl = Instance.new("TextLabel")
                                 lbl.Size = UDim2.new(1, 0, 1, 0)
@@ -692,7 +720,7 @@ task.spawn(function()
                     hl.OutlineColor = Color3.fromRGB(255, 255, 255)
                     hl.FillTransparency = 0.55
                     hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-                    hl.Parent = CoreGui
+                    hl.Parent = guiParent
                     EspCache[plr.Character] = {hl = hl}
                 end
             end
@@ -700,9 +728,9 @@ task.spawn(function()
     end
 end)
 
--- 9. Физика: Bypass SpeedHack, No Carry Slowdown, Anti-Ragdoll, Noclip
-Connections.Physics = RunService.Heartbeat:Connect(function(dt)
-    if IsUnloaded then return end
+-- 10. Физика: Safe Velocity SpeedHack (без CFrame-телепорта и без изменения WalkSpeed)
+Connections.Physics = RunService.Heartbeat:Connect(function()
+    if IsUnloaded or IsGliding then return end
 
     local char = LocalPlayer.Character
     if not char then return end
@@ -710,10 +738,6 @@ Connections.Physics = RunService.Heartbeat:Connect(function(dt)
     local hum = char:FindFirstChildOfClass("Humanoid")
     local root = char:FindFirstChild("HumanoidRootPart")
     if not hum or not root or hum.Health <= 0 then return end
-
-    if Config.NoSlowdown and hum.WalkSpeed < 16 then
-        hum.WalkSpeed = 16
-    end
 
     if Config.AntiRagdoll then
         if hum.PlatformStand then hum.PlatformStand = false end
@@ -723,8 +747,9 @@ Connections.Physics = RunService.Heartbeat:Connect(function(dt)
     end
 
     if Config.SpeedHack and hum.MoveDirection.Magnitude > 0 then
-        local extra = math.max(0, Config.SpeedValue - 16)
-        root.CFrame = root.CFrame + (hum.MoveDirection * extra * dt)
+        local curVel = root.AssemblyLinearVelocity
+        local targetVel = hum.MoveDirection * Config.SpeedValue
+        root.AssemblyLinearVelocity = Vector3.new(targetVel.X, curVel.Y, targetVel.Z)
     end
 end)
 
@@ -739,10 +764,11 @@ Connections.NoclipLoop = RunService.Stepped:Connect(function()
     end
 end)
 
--- 10. Полный Unhook
+-- 11. Полный Unhook
 local function fullUnhook()
     if IsUnloaded then return end
     IsUnloaded = true
+    IsGliding = false
 
     for _, conn in pairs(Connections) do
         if conn then conn:Disconnect() end
