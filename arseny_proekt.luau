@@ -1,6 +1,6 @@
--- ArsenyProekt v7 | Deagle Arena (Mobile Delta Executor)
--- Full HVH Suite: Spinbot (Крутилка), Third Person (Вид от 3 лица), Rage/Legit + Silent Aim,
--- SkinHack (Deagle Skins + Butterfly Knife + Gloves + Kill Effects), SpawnCheck, TeamCheck, Unhook
+-- ArsenyProekt v8 | Deagle Arena (Mobile Delta Executor)
+-- Features: Fixed 3rd Person (hides 1st-person ViewModel arms), Custom Character Morphs (Shrek, Madara, Gojo, Sukuna, Shadow, Ghost, V1),
+-- Spinbot, Rage/Legit + Silent Aim, SkinHack (Deagle + Butterfly + Gloves + Kill Effects), SpawnCheck, TeamCheck, Unhook
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -29,9 +29,13 @@ local Config = {
 
     -- RAGE / HVH
     Spinbot = false,
-    SpinSpeed = 35, -- Скорость крутилки
+    SpinSpeed = 35,
     ThirdPerson = false,
     ThirdPersonDist = 11,
+
+    -- MORPHS (Кастомные модельки)
+    MorphEnabled = false,
+    MorphCharacter = "Shrek", -- "Shrek", "Madara", "Gojo", "Sukuna", "Shadow", "Ghost", "V1"
 
     -- VISUALS
     ESP = true,
@@ -64,9 +68,10 @@ local FovCircle = nil
 local IsUnloaded = false
 local SilentTargetPart = nil
 local SpinAngle = 0
+local AppliedMorphKey = ""
 
 -- 1. Очистка старых копий
-local GUI_NAME = "ArsenyProekt_V7"
+local GUI_NAME = "ArsenyProekt_V8"
 local guiParent = (gethui and gethui()) or CoreGui
 for _, child in ipairs(guiParent:GetChildren()) do
     if string.find(child.Name, "ArsenyProekt") then
@@ -108,7 +113,7 @@ if hookfunction and newcclosure and checkcaller then
     end)
 end
 
--- 4. UI (Touch-Safe, темно-бордовый стиль + вкладки AIM / RAGE / VISUALS / SKINS / MISC)
+-- 4. UI (Touch-Safe, темно-бордовый стиль + вкладка MORPHS)
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = GUI_NAME
 ScreenGui.ResetOnSpawn = false
@@ -182,8 +187,8 @@ makeMobileDraggable(MiniIcon, MiniIcon)
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, 405, 0, 245)
-MainFrame.Position = UDim2.new(0.5, -202, 0.12, 0)
+MainFrame.Size = UDim2.new(0, 415, 0, 250)
+MainFrame.Position = UDim2.new(0.5, -207, 0.12, 0)
 MainFrame.BackgroundColor3 = Color3.fromRGB(22, 8, 14)
 MainFrame.BorderSizePixel = 0
 MainFrame.Active = false
@@ -218,7 +223,7 @@ local BrandLabel = Instance.new("TextLabel")
 BrandLabel.Size = UDim2.new(0, 180, 1, 0)
 BrandLabel.Position = UDim2.new(0, 12, 0, 0)
 BrandLabel.BackgroundTransparency = 1
-BrandLabel.Text = "ArsenyProekt v7"
+BrandLabel.Text = "ArsenyProekt v8"
 BrandLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 BrandLabel.Font = Enum.Font.GothamBlack
 BrandLabel.TextSize = 14
@@ -258,7 +263,7 @@ Sidebar.Active = false
 Sidebar.Parent = MainFrame
 
 local SideList = Instance.new("UIListLayout")
-SideList.Padding = UDim.new(0, 5)
+SideList.Padding = UDim.new(0, 4)
 SideList.SortOrder = Enum.SortOrder.LayoutOrder
 SideList.Parent = Sidebar
 
@@ -289,7 +294,7 @@ end
 local function createTab(name, order)
     local btn = Instance.new("TextButton")
     btn.LayoutOrder = order
-    btn.Size = UDim2.new(1, 0, 0, 26)
+    btn.Size = UDim2.new(1, 0, 0, 25)
     btn.BackgroundColor3 = Color3.fromRGB(238, 22, 65)
     btn.BackgroundTransparency = 1
     btn.Text = name
@@ -390,6 +395,17 @@ local function addActionButton(parent, col, row, text, callback)
     return btn
 end
 
+-- Очистка морфа при выключении
+local function clearMorphParts(char)
+    if not char then return end
+    for _, inst in ipairs(char:GetDescendants()) do
+        if inst.Name == "AP_MorphPart" or inst.Name == "AP_MorphShirt" or inst.Name == "AP_MorphPants" then
+            inst:Destroy()
+        end
+    end
+    AppliedMorphKey = ""
+end
+
 -- Вкладка 1: AIM
 local AimPage = createTab("AIM", 1)
 addCheckbox(AimPage, 1, 1, "Enable Aimbot", Config.Aimbot, function(v) Config.Aimbot = v end)
@@ -423,7 +439,7 @@ addActionButton(AimPage, 2, 3, "FOV: " .. Config.FOVRadius, function(btn)
     btn.Text = "FOV: " .. Config.FOVRadius
 end)
 
--- Вкладка 2: RAGE / HVH (Крутилка, 3-е лицо, SpeedHack, Bhop, RapidFire)
+-- Вкладка 2: RAGE HVH
 local RagePage = createTab("RAGE HVH", 2)
 addCheckbox(RagePage, 1, 1, "Spinbot (Крутилка)", Config.Spinbot, function(v)
     Config.Spinbot = v
@@ -482,8 +498,41 @@ addActionButton(RagePage, 2, 3, "Speed: " .. Config.SpeedValue, function(btn)
     btn.Text = "Speed: " .. Config.SpeedValue
 end)
 
--- Вкладка 3: VISUALS
-local VisPage = createTab("VISUALS", 3)
+-- Вкладка 3: MORPHS (Шрек, Мадара, Годжо, Сукуна, Шадоу, Гоуст, V1)
+local MorphsPage = createTab("MORPHS", 3)
+addCheckbox(MorphsPage, 1, 1, "Enable Morph", Config.MorphEnabled, function(v)
+    Config.MorphEnabled = v
+    if not v then
+        clearMorphParts(LocalPlayer.Character)
+    else
+        AppliedMorphKey = ""
+        if not Config.ThirdPerson then
+            Config.ThirdPerson = true
+        end
+    end
+end)
+
+local morphButtons = {
+    {col = 1, row = 2, name = "Shrek", label = "Shrek (Шрек)"},
+    {col = 1, row = 3, name = "Madara", label = "Madara (Мадара)"},
+    {col = 1, row = 4, name = "Gojo", label = "Gojo (Годжо)"},
+    {col = 1, row = 5, name = "Sukuna", label = "Sukuna (Сукуна)"},
+    {col = 2, row = 1, name = "Shadow", label = "Shadow (Сид)"},
+    {col = 2, row = 2, name = "Ghost", label = "Ghost (CoD)"},
+    {col = 2, row = 3, name = "V1", label = "V1 (Ultrakill)"}
+}
+
+for _, m in ipairs(morphButtons) do
+    addActionButton(MorphsPage, m.col, m.row, m.label, function()
+        Config.MorphCharacter = m.name
+        Config.MorphEnabled = true
+        Config.ThirdPerson = true -- Автоматически включает 3-е лицо, чтобы сразу видеть модельку
+        AppliedMorphKey = ""
+    end)
+end
+
+-- Вкладка 4: VISUALS
+local VisPage = createTab("VISUALS", 4)
 addCheckbox(VisPage, 1, 1, "Enable ESP", Config.ESP, function(v) Config.ESP = v end)
 addCheckbox(VisPage, 1, 2, "Enemies Only", Config.EnemiesOnly, function(v) Config.EnemiesOnly = v end)
 addCheckbox(VisPage, 1, 3, "Chams (WH)", Config.Chams, function(v) Config.Chams = v end)
@@ -492,8 +541,8 @@ addCheckbox(VisPage, 1, 5, "Tracers", Config.Tracers, function(v) Config.Tracers
 addCheckbox(VisPage, 2, 1, "Names", Config.NamesESP, function(v) Config.NamesESP = v end)
 addCheckbox(VisPage, 2, 2, "Health HP", Config.HealthESP, function(v) Config.HealthESP = v end)
 
--- Вкладка 4: SKINS (Deagle + Нож-бабочка + Перчатки + Эффект убийства)
-local SkinsPage = createTab("SKINS", 4)
+-- Вкладка 5: SKINS
+local SkinsPage = createTab("SKINS", 5)
 addCheckbox(SkinsPage, 1, 1, "Deagle Skins", Config.SkinEnabled, function(v) Config.SkinEnabled = v end)
 addCheckbox(SkinsPage, 1, 2, "Butterfly Knife", Config.ButterflyKnife, function(v)
     Config.ButterflyKnife = v
@@ -520,13 +569,13 @@ for idx, skinName in ipairs(skinList) do
     end)
 end
 
--- Вкладка 5: MISC (Unhook)
-local MiscPage = createTab("MISC", 5)
+-- Вкладка 6: MISC (Unhook)
+local MiscPage = createTab("MISC", 6)
 
 local InfoLbl = Instance.new("TextLabel")
 InfoLbl.Size = UDim2.new(1, 0, 0, 40)
 InfoLbl.BackgroundTransparency = 1
-InfoLbl.Text = "ArsenyProekt v7 | Deagle Arena\nНажми кнопку ниже для полной выгрузки:"
+InfoLbl.Text = "ArsenyProekt v8 | Deagle Arena\nНажми кнопку ниже для полной выгрузки:"
 InfoLbl.TextColor3 = Color3.fromRGB(210, 210, 220)
 InfoLbl.Font = Enum.Font.GothamSemibold
 InfoLbl.TextSize = 11
@@ -546,9 +595,187 @@ local uc = Instance.new("UICorner")
 uc.CornerRadius = UDim.new(0, 6)
 uc.Parent = UnhookBtn
 
-selectTab("AIM")
+selectTab("MORPHS")
 
--- 5. Проверка спавн-защиты
+-- 5. Построение 3D-моделей персонажей (Шрек, Мадара, Годжо, Сукуна, Шадоу, Гоуст, V1)
+local function attachDecorPart(parentPart, size, offsetCF, color, material, shape, isNeonAura)
+    if not parentPart or not parentPart:IsA("BasePart") then return nil end
+    local p = Instance.new("Part")
+    p.Name = "AP_MorphPart"
+    p.Size = size
+    p.Color = color
+    p.Material = material or Enum.Material.SmoothPlastic
+    p.Shape = shape or Enum.PartType.Block
+    p.CanCollide = false
+    p.Massless = true
+    p.CastShadow = false
+    p.CFrame = parentPart.CFrame * offsetCF
+    p.Parent = parentPart
+
+    local weld = Instance.new("WeldConstraint")
+    weld.Part0 = parentPart
+    weld.Part1 = p
+    weld.Parent = p
+
+    if isNeonAura then
+        local att = Instance.new("Attachment")
+        att.Parent = p
+        local pe = Instance.new("ParticleEmitter")
+        pe.Color = ColorSequence.new(color)
+        pe.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 0)})
+        pe.Lifetime = NumberRange.new(0.4, 0.7)
+        pe.Speed = NumberRange.new(1.5, 4)
+        pe.Rate = 18
+        pe.Parent = att
+    end
+    return p
+end
+
+local function colorBodyParts(char, skinColor, torsoColor, legColor)
+    for _, part in ipairs(char:GetChildren()) do
+        if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+            local n = part.Name
+            if n == "Head" or string.find(n, "Arm") or string.find(n, "Hand") then
+                part.Color = skinColor
+            elseif string.find(n, "Torso") then
+                part.Color = torsoColor
+            elseif string.find(n, "Leg") or string.find(n, "Foot") then
+                part.Color = legColor
+            end
+        end
+    end
+end
+
+local function applyCustomMorph(char)
+    if not Config.MorphEnabled or not char then return end
+    local head = char:FindFirstChild("Head")
+    local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+    local lowerTorso = char:FindFirstChild("LowerTorso") or torso
+    if not head or not torso then return end
+
+    local key = tostring(char) .. "_" .. Config.MorphCharacter
+    if AppliedMorphKey == key and head:FindFirstChild("AP_MorphPart") then
+        return
+    end
+
+    clearMorphParts(char)
+    -- Скрываем стандартные шапки/волосы, чтобы не торчали сквозь морф
+    for _, acc in ipairs(char:GetChildren()) do
+        if acc:IsA("Accessory") then
+            local handle = acc:FindFirstChild("Handle")
+            if handle and handle:IsA("BasePart") then
+                handle.Transparency = 1
+            end
+        end
+    end
+
+    local preset = Config.MorphCharacter
+
+    if preset == "Shrek" then
+        -- Зеленый огр, рожки-уши на голове, бежевая жилетка, коричневый пояс и штаны
+        colorBodyParts(char, Color3.fromRGB(115, 165, 55), Color3.fromRGB(225, 210, 175), Color3.fromRGB(85, 55, 35))
+        -- Уши-трубочки Шрека
+        attachDecorPart(head, Vector3.new(0.22, 0.55, 0.22), CFrame.new(-0.68, 0.35, 0) * CFrame.Angles(0, 0, math.rad(32)), Color3.fromRGB(115, 165, 55), Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
+        attachDecorPart(head, Vector3.new(0.22, 0.55, 0.22), CFrame.new(0.68, 0.35, 0) * CFrame.Angles(0, 0, math.rad(-32)), Color3.fromRGB(115, 165, 55), Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
+        -- Коричневый жилет и пояс
+        attachDecorPart(torso, Vector3.new(2.08, 1.35, 1.08), CFrame.new(0, 0.05, 0), Color3.fromRGB(92, 58, 32), Enum.Material.Fabric)
+        attachDecorPart(lowerTorso, Vector3.new(2.12, 0.32, 1.12), CFrame.new(0, 0.1, 0), Color3.fromRGB(45, 28, 18), Enum.Material.Leather)
+
+    elseif preset == "Madara" then
+        -- Красная броня Учихи, длинные черные волосы, светящиеся глаза Шаринган, веер Гунбай за спиной
+        colorBodyParts(char, Color3.fromRGB(235, 200, 175), Color3.fromRGB(155, 22, 28), Color3.fromRGB(25, 25, 32))
+        -- Пышные черные волосы
+        attachDecorPart(head, Vector3.new(1.45, 1.45, 1.45), CFrame.new(0, 0.15, 0.25), Color3.fromRGB(18, 18, 22), Enum.Material.SmoothPlastic)
+        attachDecorPart(torso, Vector3.new(1.75, 1.7, 0.45), CFrame.new(0, 0.1, 0.65), Color3.fromRGB(18, 18, 22), Enum.Material.SmoothPlastic)
+        -- Светящиеся красные глаза
+        attachDecorPart(head, Vector3.new(0.18, 0.12, 0.1), CFrame.new(-0.22, 0.12, -0.58), Color3.fromRGB(255, 20, 40), Enum.Material.Neon)
+        attachDecorPart(head, Vector3.new(0.18, 0.12, 0.1), CFrame.new(0.22, 0.12, -0.58), Color3.fromRGB(255, 20, 40), Enum.Material.Neon)
+        -- Броня и наплечники
+        attachDecorPart(torso, Vector3.new(2.12, 1.45, 1.14), CFrame.new(0, 0.05, 0), Color3.fromRGB(150, 20, 26), Enum.Material.Metal)
+        -- Веер Гунбай за спиной
+        attachDecorPart(torso, Vector3.new(1.6, 1.8, 0.14), CFrame.new(0, 0.3, 0.85) * CFrame.Angles(0, 0, math.rad(15)), Color3.fromRGB(210, 185, 145), Enum.Material.Wood, Enum.PartType.Cylinder)
+
+    elseif preset == "Gojo" then
+        -- Черная форма, черная повязка на глазах, белые волосы и неоново-синяя аура
+        colorBodyParts(char, Color3.fromRGB(242, 215, 195), Color3.fromRGB(20, 22, 30), Color3.fromRGB(20, 22, 30))
+        -- Белые волосы
+        attachDecorPart(head, Vector3.new(1.38, 0.85, 1.38), CFrame.new(0, 0.52, 0.05), Color3.fromRGB(245, 248, 255), Enum.Material.SmoothPlastic)
+        -- Черная повязка на глаза
+        attachDecorPart(head, Vector3.new(1.26, 0.34, 1.26), CFrame.new(0, 0.12, -0.02), Color3.fromRGB(12, 12, 16), Enum.Material.Fabric)
+        -- Аура Бесконечности
+        attachDecorPart(torso, Vector3.new(0.4, 0.4, 0.4), CFrame.new(0, 0, 0), Color3.fromRGB(55, 175, 255), Enum.Material.Neon, Enum.PartType.Ball, true)
+
+    elseif preset == "Sukuna" then
+        -- Светлое кимоно, розовые волосы, метки проклятия, темно-красная аура
+        colorBodyParts(char, Color3.fromRGB(238, 205, 185), Color3.fromRGB(235, 232, 225), Color3.fromRGB(24, 24, 28))
+        attachDecorPart(head, Vector3.new(1.35, 0.75, 1.35), CFrame.new(0, 0.48, 0.05), Color3.fromRGB(235, 125, 155), Enum.Material.SmoothPlastic)
+        attachDecorPart(torso, Vector3.new(2.08, 1.4, 1.08), CFrame.new(0, 0.05, 0), Color3.fromRGB(235, 232, 225), Enum.Material.Fabric)
+        attachDecorPart(lowerTorso, Vector3.new(2.12, 0.35, 1.12), CFrame.new(0, 0.1, 0), Color3.fromRGB(20, 20, 24), Enum.Material.Fabric)
+        attachDecorPart(torso, Vector3.new(0.4, 0.4, 0.4), CFrame.new(0, 0, 0), Color3.fromRGB(220, 20, 45), Enum.Material.Neon, Enum.PartType.Ball, true)
+
+    elseif preset == "Shadow" then
+        -- Черный плащ с фиолетовой неоновой окантовкой, капюшон и фиолетовая аура
+        colorBodyParts(char, Color3.fromRGB(230, 210, 195), Color3.fromRGB(16, 16, 22), Color3.fromRGB(16, 16, 22))
+        attachDecorPart(head, Vector3.new(1.36, 1.32, 1.36), CFrame.new(0, 0.12, 0.08), Color3.fromRGB(18, 18, 24), Enum.Material.Fabric)
+        attachDecorPart(torso, Vector3.new(2.2, 2.3, 0.25), CFrame.new(0, -0.35, 0.65) * CFrame.Angles(math.rad(12), 0, 0), Color3.fromRGB(18, 18, 24), Enum.Material.Fabric)
+        attachDecorPart(torso, Vector3.new(2.24, 0.12, 0.28), CFrame.new(0, -1.45, 0.88) * CFrame.Angles(math.rad(12), 0, 0), Color3.fromRGB(165, 55, 255), Enum.Material.Neon, Enum.PartType.Block, true)
+
+    elseif preset == "Ghost" then
+        -- Тактическая форма, балаклава с белым черепом и темные очки
+        colorBodyParts(char, Color3.fromRGB(30, 32, 36), Color3.fromRGB(48, 52, 46), Color3.fromRGB(42, 45, 40))
+        attachDecorPart(head, Vector3.new(1.26, 1.26, 1.26), CFrame.new(0, 0, 0), Color3.fromRGB(22, 24, 28), Enum.Material.Fabric)
+        -- Белая маска-череп спереди
+        attachDecorPart(head, Vector3.new(0.85, 0.65, 0.12), CFrame.new(0, -0.22, -0.62), Color3.fromRGB(235, 235, 240), Enum.Material.SmoothPlastic)
+        -- Темные очки
+        attachDecorPart(head, Vector3.new(0.95, 0.24, 0.14), CFrame.new(0, 0.14, -0.62), Color3.fromRGB(15, 15, 20), Enum.Material.Glass)
+        -- Тактический бронежилет
+        attachDecorPart(torso, Vector3.new(2.1, 1.35, 1.15), CFrame.new(0, 0.05, 0), Color3.fromRGB(36, 38, 34), Enum.Material.Fabric)
+
+    elseif preset == "V1" then
+        -- Синий робот Ultrakill, светящийся желтый глаз-визор и золотые крылья
+        colorBodyParts(char, Color3.fromRGB(32, 95, 215), Color3.fromRGB(32, 95, 215), Color3.fromRGB(28, 32, 42))
+        attachDecorPart(head, Vector3.new(1.22, 1.15, 1.35), CFrame.new(0, 0.05, -0.05), Color3.fromRGB(32, 95, 215), Enum.Material.Metal)
+        attachDecorPart(head, Vector3.new(0.55, 0.45, 0.15), CFrame.new(0, 0.05, -0.68), Color3.fromRGB(255, 215, 30), Enum.Material.Neon)
+        -- Золотые крылья за спиной
+        for i = -1, 1, 2 do
+            attachDecorPart(torso, Vector3.new(0.12, 1.85, 0.35), CFrame.new(i * 0.95, 0.45, 0.75) * CFrame.Angles(0, 0, math.rad(i * -28)), Color3.fromRGB(255, 195, 35), Enum.Material.Neon)
+            attachDecorPart(torso, Vector3.new(0.12, 1.55, 0.3), CFrame.new(i * 1.15, -0.05, 0.78) * CFrame.Angles(0, 0, math.rad(i * -48)), Color3.fromRGB(255, 195, 35), Enum.Material.Neon)
+        end
+    end
+
+    AppliedMorphKey = key
+end
+
+-- 6. Фикс рук от 1-го лица при включенном 3rd Person
+local function syncThirdPersonVisibility(myChar)
+    if Config.ThirdPerson then
+        LocalPlayer.CameraMode = Enum.CameraMode.Classic
+        LocalPlayer.CameraMinZoomDistance = Config.ThirdPersonDist
+        LocalPlayer.CameraMaxZoomDistance = Config.ThirdPersonDist
+
+        -- Скрываем ViewModel-руки от 1-го лица внутри Camera
+        if Camera then
+            for _, obj in ipairs(Camera:GetDescendants()) do
+                if obj:IsA("BasePart") then
+                    obj.LocalTransparencyModifier = 1
+                end
+            end
+        end
+
+        -- Делаем видимыми все части своего персонажа в 3-м лице (включая морф)
+        if myChar then
+            for _, part in ipairs(myChar:GetDescendants()) do
+                if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+                    if not (part.Parent and part.Parent:IsA("Accessory") and Config.MorphEnabled) then
+                        part.LocalTransparencyModifier = 0
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- 7. Проверка спавн-защиты
 local function hasSpawnProtection(model)
     if not Config.SpawnCheck then return false end
     if not model then return true end
@@ -573,7 +800,7 @@ local function hasSpawnProtection(model)
     return false
 end
 
--- 6. Определение команды
+-- 8. Определение команды
 local function getTeamMarker(char)
     if not char then return nil end
     for _, inst in ipairs(char:GetChildren()) do
@@ -615,7 +842,7 @@ local function isTeammate(plr, targetChar)
     return false
 end
 
--- 7. VisibleCheck
+-- 9. VisibleCheck
 local VisRayParams = RaycastParams.new()
 VisRayParams.FilterType = Enum.RaycastFilterType.Exclude
 VisRayParams.IgnoreWater = true
@@ -643,11 +870,10 @@ local function isTargetVisible(targetPart, targetModel)
     return false
 end
 
--- 8. Эффект убийства (Kill Effect)
+-- 10. Эффект убийства (Kill Effect)
 local function spawnKillEffect(position, color)
     if not Config.KillEffect then return end
     task.spawn(function()
-        -- Неоновая ударная сфера
         local sphere = Instance.new("Part")
         sphere.Name = "AP_KillWave"
         sphere.Shape = Enum.PartType.Ball
@@ -660,7 +886,6 @@ local function spawnKillEffect(position, color)
         sphere.Transparency = 0.15
         sphere.Parent = Workspace
 
-        -- Вспышка искр
         local att = Instance.new("Attachment")
         att.Parent = sphere
         local emitter = Instance.new("ParticleEmitter")
@@ -683,7 +908,7 @@ local function spawnKillEffect(position, color)
     end)
 end
 
--- 9. Кэширование всех Humanoid-моделей
+-- 11. Кэширование Humanoid-моделей
 local function rebuildHumanoidList()
     local list = {}
     local seen = {}
@@ -718,7 +943,7 @@ task.spawn(function()
     end
 end)
 
--- 10. Валидация модели + отслеживание момента убийства для Kill Effect
+-- 12. Валидация модели
 local function checkModel(model)
     if not model or not model.Parent or not model:IsA("Model") then return false end
     if model == LocalPlayer.Character then return false end
@@ -738,8 +963,7 @@ local function checkModel(model)
             KilledDebounce[model] = true
             local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
             if myRoot and (root.Position - myRoot.Position).Magnitude < 250 then
-                local c = Color3.fromRGB(240, 35, 75)
-                spawnKillEffect(root.Position, c)
+                spawnKillEffect(root.Position, Color3.fromRGB(240, 35, 75))
             end
         end
         return false
@@ -751,7 +975,7 @@ local function checkModel(model)
     return true, targetPart, head or root, root, hum, plr, teammate, protected
 end
 
--- 11. Обновление ESP
+-- 13. Обновление ESP
 local function removeEspEntry(model)
     local entry = EspCache[model]
     if not entry then return end
@@ -887,7 +1111,7 @@ local function updateESP(validModels)
     end
 end
 
--- 12. Выбор цели
+-- 14. Выбор цели
 local function getBestTarget(validModels, useFovLimit, customRadius)
     local vp = Camera.ViewportSize
     local center = Vector2.new(vp.X / 2, vp.Y / 2)
@@ -926,7 +1150,7 @@ local function getBestTarget(validModels, useFovLimit, customRadius)
     return bestPart
 end
 
--- 13. SkinHack: Deagle Skins + Нож-бабочка + Перчатки
+-- 15. SkinHack: Deagle + Butterfly + Gloves
 local function getSkinStyle(preset)
     if preset == "Gold" then
         return Color3.fromRGB(255, 200, 45), Enum.Material.Foil
@@ -946,7 +1170,7 @@ end
 local function paintWeaponModel(container, color, material)
     if not container then return end
     for _, inst in ipairs(container:GetDescendants()) do
-        if inst:IsA("BasePart") then
+        if inst:IsA("BasePart") and inst.Name ~= "AP_MorphPart" then
             local n = string.lower(inst.Name)
             if not string.find(n, "arm") and not string.find(n, "hand") and not string.find(n, "torso") then
                 inst.Color = color
@@ -966,7 +1190,6 @@ end
 local function updateButterflyAndGloves(myChar, color, material)
     if not myChar then return end
 
-    -- Перчатки (накладки на предплечья и кисти)
     if Config.Gloves then
         local limbNames = {"LeftHand", "RightHand", "LeftLowerArm", "RightLowerArm", "Left Arm", "Right Arm"}
         for _, limbName in ipairs(limbNames) do
@@ -994,7 +1217,6 @@ local function updateButterflyAndGloves(myChar, color, material)
         end
     end
 
-    -- Нож-бабочка (прикрепляется к правой руке с анимацией флипа)
     if Config.ButterflyKnife then
         local hand = myChar:FindFirstChild("RightHand") or myChar:FindFirstChild("Right Arm")
         if hand and hand:IsA("BasePart") then
@@ -1058,7 +1280,6 @@ local function updateButterflyAndGloves(myChar, color, material)
                 bl.Color = color
                 bl.Material = material
 
-                -- Плавное вращение бабочки (флип-трюк)
                 local motor = h1:FindFirstChild("MainMotor")
                 if motor then
                     local flip = math.sin(tick() * 4.5) * math.pi
@@ -1080,9 +1301,11 @@ local function updateSkinChanger()
                 paintWeaponModel(tool, color, material)
             end
         end
-        for _, obj in ipairs(Camera:GetChildren()) do
-            if obj:IsA("Model") then
-                paintWeaponModel(obj, color, material)
+        if not Config.ThirdPerson then
+            for _, obj in ipairs(Camera:GetChildren()) do
+                if obj:IsA("Model") then
+                    paintWeaponModel(obj, color, material)
+                end
             end
         end
     end
@@ -1090,7 +1313,7 @@ local function updateSkinChanger()
     updateButterflyAndGloves(myChar, color, material)
 end
 
--- 14. TriggerBot
+-- 16. TriggerBot
 local lastShot = 0
 local TrigRayParams = RaycastParams.new()
 TrigRayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -1123,16 +1346,9 @@ local function updateTriggerBot()
     end
 end
 
--- 15. Физика HVH: Spinbot (крутилка), Third Person, SpeedHack, Bhop, RapidFire
+-- 17. Физика HVH: Spinbot, SpeedHack, Bhop, RapidFire, Rage Tick
 Connections.Physics = RunService.Heartbeat:Connect(function(dt)
     if IsUnloaded then return end
-
-    -- Принудительный вид от 3-го лица
-    if Config.ThirdPerson then
-        LocalPlayer.CameraMode = Enum.CameraMode.Classic
-        LocalPlayer.CameraMinZoomDistance = Config.ThirdPersonDist
-        LocalPlayer.CameraMaxZoomDistance = Config.ThirdPersonDist
-    end
 
     local myChar = LocalPlayer.Character
     if not myChar then return end
@@ -1141,7 +1357,6 @@ Connections.Physics = RunService.Heartbeat:Connect(function(dt)
     local root = myChar:FindFirstChild("HumanoidRootPart")
     if not hum or not root or hum.Health <= 0 then return end
 
-    -- Крутилка (Spinbot)
     if Config.Spinbot then
         hum.AutoRotate = false
         SpinAngle = (SpinAngle + Config.SpinSpeed * dt * 15) % 360
@@ -1149,20 +1364,17 @@ Connections.Physics = RunService.Heartbeat:Connect(function(dt)
         root.CFrame = CFrame.new(pos) * CFrame.Angles(0, math.rad(SpinAngle), 0)
     end
 
-    -- SpeedHack
     if Config.SpeedHack and hum.MoveDirection.Magnitude > 0 then
         local extraSpeed = math.max(0, Config.SpeedValue - 16)
         root.CFrame = root.CFrame + (hum.MoveDirection * extraSpeed * dt)
     end
 
-    -- Auto Bhop
     if Config.Bhop and hum.MoveDirection.Magnitude > 0 then
         if hum.FloorMaterial ~= Enum.Material.Air then
             hum:ChangeState(Enum.HumanoidStateType.Jumping)
         end
     end
 
-    -- Rapid Fire
     if Config.RapidFire then
         local tool = myChar:FindFirstChildOfClass("Tool")
         if tool and tool.Enabled then
@@ -1170,18 +1382,23 @@ Connections.Physics = RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- Мгновенный довод камеры для Rage на Heartbeat
     if Config.Aimbot and Config.AimMode == "Rage" and SilentTargetPart and SilentTargetPart.Parent and Camera then
         local curCF = Camera.CFrame
         Camera.CFrame = CFrame.lookAt(curCF.Position, SilentTargetPart.Position)
     end
 end)
 
--- 16. Главный цикл рендера
+-- 18. Главный цикл рендера (3rd Person без рук от 1 лица + Morphs + ESP + Aimbot)
 Connections.Render = RunService.RenderStepped:Connect(function()
     if IsUnloaded then return end
     Camera = Workspace.CurrentCamera
     if not Camera then return end
+
+    local myChar = LocalPlayer.Character
+    if myChar then
+        applyCustomMorph(myChar)
+        syncThirdPersonVisibility(myChar)
+    end
 
     if FovCircle then
         local vp = Camera.ViewportSize
@@ -1229,7 +1446,7 @@ Connections.Render = RunService.RenderStepped:Connect(function()
     updateTriggerBot()
 end)
 
--- 17. Полный Unhook
+-- 19. Полный Unhook
 local function fullUnhook()
     if IsUnloaded then return end
     IsUnloaded = true
@@ -1240,19 +1457,32 @@ local function fullUnhook()
     end
     table.clear(Connections)
 
-    -- Возврат камеры и вращения в норму
     LocalPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
     LocalPlayer.CameraMinZoomDistance = 0.5
     LocalPlayer.CameraMaxZoomDistance = 0.5
+
+    if Camera then
+        for _, obj in ipairs(Camera:GetDescendants()) do
+            if obj:IsA("BasePart") then
+                obj.LocalTransparencyModifier = 0
+            end
+        end
+    end
 
     local myChar = LocalPlayer.Character
     if myChar then
         local hum = myChar:FindFirstChildOfClass("Humanoid")
         if hum then hum.AutoRotate = true end
+        clearMorphParts(myChar)
         local oldKnife = myChar:FindFirstChild("AP_ButterflyKnife")
         if oldKnife then oldKnife:Destroy() end
         for _, desc in ipairs(myChar:GetDescendants()) do
             if desc.Name == "AP_GlovePart" then desc:Destroy() end
+        end
+        for _, acc in ipairs(myChar:GetChildren()) do
+            if acc:IsA("Accessory") and acc:FindFirstChild("Handle") then
+                acc.Handle.Transparency = 0
+            end
         end
     end
 
